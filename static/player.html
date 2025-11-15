@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>🎵 Realtime Opus Player</title>
+        <style>
+            body {
+                font-family:
+                    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                    sans-serif;
+                margin: 0;
+                padding: 1rem;
+                background: #1e1e1e;
+                color: #f0f0f0;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+            }
+            h2 {
+                text-align: center;
+                margin-bottom: 1rem;
+                font-size: 1.5rem;
+                color: #00d4ff;
+            }
+            button {
+                border: none;
+                padding: 0.8rem 1.5rem;
+                border-radius: 0.5rem;
+                font-size: 1rem;
+                cursor: pointer;
+                margin-bottom: 1rem;
+                transition: background 0.3s;
+                color: #fff;
+            }
+            /* 按钮不同状态颜色 */
+            button.idle {
+                background: #00d4ff; /* 蓝色 */
+            }
+            button.loading {
+                background: #888888; /* 灰色 */
+            }
+            button.playing {
+                background: #00c853; /* 绿色 */
+            }
+            button:hover {
+                filter: brightness(1.1);
+            }
+            .status,
+            .traffic {
+                font-size: 0.9rem;
+                margin-bottom: 0.5rem;
+            }
+            .traffic {
+                color: #ffd700;
+            }
+            @media (max-width: 600px) {
+                button {
+                    width: 80%;
+                    font-size: 1.1rem;
+                }
+                h2 {
+                    font-size: 1.2rem;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <h2>🎵 Realtime Opus Player</h2>
+        <button id="startBtn" class="idle">Start Playback</button>
+        <p class="status">Status: <span id="status">Idle</span></p>
+        <p class="traffic">Received: <span id="traffic">0 KB</span></p>
+
+        <!-- 引入 UMD 版本 opus-decoder -->
+        <script src="./lib/opus-decoder.min.js"></script>
+        <script>
+            const startBtn = document.getElementById("startBtn");
+            const statusEl = document.getElementById("status");
+            const trafficEl = document.getElementById("traffic");
+
+            const WS_URL = "ws://192.168.1.2:8765/listen"; // 修改为你的 WebSocket
+            const SAMPLE_RATE = 16000;
+            const CHANNELS = 1;
+
+            let totalBytes = 0;
+            let ws = null;
+            let decoder = null;
+            let audioCtx = null;
+            let nextPlayTime = 0;
+
+            startBtn.onclick = async () => {
+                // 如果已连接，则点击按钮停止播放
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    ws.close();
+                    startBtn.textContent = "Start Playback";
+                    startBtn.className = "idle";
+                    startBtn.disabled = false;
+                    statusEl.textContent = "Disconnected";
+                    return;
+                }
+
+                startBtn.disabled = true;
+                startBtn.textContent = "Loading decoder...";
+                startBtn.className = "loading";
+                statusEl.textContent = "Initializing...";
+
+                const opusModule = window["opus-decoder"];
+                if (!opusModule) {
+                    statusEl.textContent = "opus-decoder module not found!";
+                    console.error("opus-decoder UMD module not loaded");
+                    startBtn.disabled = false;
+                    startBtn.textContent = "Start Playback";
+                    startBtn.className = "idle";
+                    return;
+                }
+
+                decoder = new opusModule.OpusDecoder({
+                    channels: CHANNELS,
+                    sampleRate: SAMPLE_RATE,
+                });
+                await decoder.ready;
+
+                statusEl.textContent = "Connecting WebSocket...";
+                startBtn.textContent = "Connecting...";
+                startBtn.className = "loading";
+
+                ws = new WebSocket(WS_URL);
+                ws.binaryType = "arraybuffer";
+                audioCtx = new (window.AudioContext ||
+                    window.webkitAudioContext)({ sampleRate: SAMPLE_RATE });
+                nextPlayTime = audioCtx.currentTime;
+
+                ws.onopen = () => {
+                    statusEl.textContent = "Playing...";
+                    startBtn.textContent = "Stop Playback";
+                    startBtn.className = "playing";
+                    startBtn.disabled = false;
+                };
+
+                ws.onmessage = (event) => {
+                    if (!(event.data instanceof ArrayBuffer)) return;
+
+                    totalBytes += event.data.byteLength;
+                    trafficEl.textContent =
+                        (totalBytes / 1024).toFixed(1) + " KB";
+
+                    try {
+                        const { channelData } = decoder.decodeFrame(
+                            new Uint8Array(event.data),
+                        );
+                        const pcm = channelData[0];
+                        if (!pcm) return;
+
+                        const buffer = audioCtx.createBuffer(
+                            CHANNELS,
+                            pcm.length,
+                            SAMPLE_RATE,
+                        );
+                        buffer.copyToChannel(pcm, 0);
+
+                        const src = audioCtx.createBufferSource();
+                        src.buffer = buffer;
+                        src.connect(audioCtx.destination);
+
+                        const duration = buffer.duration;
+                        if (audioCtx.currentTime > nextPlayTime)
+                            nextPlayTime = audioCtx.currentTime + 0.01;
+                        src.start(nextPlayTime);
+                        nextPlayTime += duration;
+                    } catch (err) {
+                        console.error("Decode error:", err);
+                    }
+                };
+
+                ws.onclose = () => {
+                    statusEl.textContent = "Disconnected";
+                    startBtn.textContent = "Start Playback";
+                    startBtn.className = "idle";
+                    startBtn.disabled = false;
+                    ws = null;
+                };
+            };
+        </script>
+    </body>
+</html>

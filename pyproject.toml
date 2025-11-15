@@ -1,0 +1,14 @@
+[project]
+name = "opus"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "av>=16.0.1",
+    "numpy>=2.3.4",
+    "opuslib>=3.0.1",
+    "pyogg>=0.6.14a1",
+    "sounddevice>=0.5.3",
+    "websockets>=15.0.1",
+]
